@@ -75,16 +75,23 @@ this one. Do not assume changes here are reflected there or vice versa.
 ## Production
 
 - Frontend: https://markfinance.netlify.app
-- Backend: https://markfinancebackend1.onrender.com (Render free tier —
+- Backend: https://markfinancebackend2.onrender.com (Render free tier —
   expect a ~20-30s cold start after idle on the first request; this is a
-  platform characteristic, not a frontend bug). There are two Render
-  deployments of the backend (`markfinancebackend` and
-  `markfinancebackend1`) that the owner switches between manually, since a
-  Render free-tier service suspends after sustained inactivity — whichever
-  one isn't currently suspended is authoritative. As of 2026-11-12 that's
-  the `1` one (flipped back from the `1`-less one as of 2026-10-28 — see
-  Change History below). Don't assume either URL is permanently correct —
-  check with the owner (or just try the `/api/health` endpoint) if unsure.
+  platform characteristic, not a frontend bug). There are now THREE Render
+  deployments of the backend across at least two different Render accounts
+  (`markfinancebackend`, `markfinancebackend1`, and `markfinancebackend2`,
+  the last added 2026-11-23 specifically to get a fresh free-tier bandwidth
+  allowance — see the bandwidth root-cause note in Change History, and fix
+  that root cause rather than treating a 4th account as the long-term
+  answer). The owner switches between them manually as each one suspends
+  from inactivity or exhausts its bandwidth quota — whichever one is
+  currently healthy is authoritative. As of 2026-11-23 that's
+  `markfinancebackend2`. Don't assume any of the three URLs is permanently
+  correct — check with the owner (or just try the `/api/health` endpoint on
+  each) if unsure. Since the three deployments may live on different Render
+  accounts, don't assume they share a GitHub auto-deploy hook — confirm a
+  push actually redeployed the one currently in use before relying on it
+  having the latest commit.
 
 ## Repository URLs
 
@@ -353,6 +360,48 @@ once it finished its own cold-start wake-up. Switched `netlify.toml`'s
 Same note as last time: this isn't a one-off fix, it's expected to keep
 alternating — always verify with `/api/health` on both before switching,
 don't assume either one is "the real" URL.
+
+### 2026-11-23 — Diagnosed real cause of recurring Render bandwidth-limit hits; owner added a third backend deployment (`markfinancebackend2`) on a different Render account as a stopgap
+
+Investigated why Render's bandwidth cap kept getting hit. Root cause (not
+yet fixed as of this entry — see the backend repo's own `CLAUDE.md`/
+Change History for the fix when it lands): `services/gridSimulatorService.js`'s
+`getChargesSummary()` does an unbounded `GridSimulatorTrade.find({ sessionId,
+qtyFilled: { $gt: 0 } })` — no `.limit()`, no field projection — and it's
+called on *every* `GET /api/v2/grid-simulator/sessions/:sessionId` request:
+once per page load, every 30s while the page stays open
+(`RECONCILE_POLL_MS`), and again on every Socket.IO reconnect. Several grid
+sessions created 2026-10-18 through 2026-10-22 (tight `gridInterval`, e.g.
+`1`-`2`, on volatile instruments) have been running continuously since and
+their trade ledgers have grown into the tens of thousands of rows — as of
+this entry, NIFTY had 80,587 filled trades (~40.7 MB re-fetched from Mongo
+on every single detail-page load) and the CRUDEOIL futures session had
+49,239 (~24.9 MB). Leaving just one browser tab open on the NIFTY session
+polls that ~40.7 MB every 30s — **~4.9 GB/hour, ~117 GB/day** — enough to
+blow through a 100GB/month free-tier bandwidth cap in under a day. The new
+Orderbook export modal (frontend, see its own Change History entry)
+compounds this on explicit use (loops the full ledger at 200/page) but is
+not the primary driver — the automatic 30s poll is.
+
+As an immediate stopgap (not a fix for the root cause above), the owner
+deployed a third backend instance, `markfinancebackend2.onrender.com`, on
+a different Render account than the other two, specifically to get a fresh
+free-tier bandwidth allowance. Its first deploy crashed with "MONGO_URI is
+missing" — its environment variables had been copied from an unrelated
+Render service/project (keys included `MONGODB_URI` instead of the exact
+`MONGO_URI` name this codebase reads, plus several vars this backend never
+uses at all: `FIREBASE_SERVICE_ACCOUNT`, `OLA_MAPS_API_KEY`,
+`SENDGRID_API_KEY`/`SENDGRID_FROM`, `SMTP_PASS`). Fixed by renaming the key
+to `MONGO_URI`; confirmed healthy via `/api/health` afterward.
+`netlify.toml`'s `REACT_APP_API_URL` switched to
+`https://markfinancebackend2.onrender.com`. **This third deployment is a
+bandwidth-quota workaround, not a fix** — the unbounded charges query will
+eventually exhaust this account's bandwidth too (likely faster, since the
+offending sessions' ledgers only keep growing). Fix `getChargesSummary()`
+to maintain a running charges total on the session document incrementally
+(same pattern already used for cash/holdings/realizedPnL) instead of
+re-scanning the whole trade history per request — don't just keep adding
+Render accounts as the ledgers grow.
 
 ### 2026-10-05 (later) — Fixed null-coerced-to-zero display bugs
 
