@@ -88,10 +88,11 @@ this one. Do not assume changes here are reflected there or vice versa.
   currently healthy is authoritative. As of 2026-11-23 that's
   `markfinancebackend2`. Don't assume any of the three URLs is permanently
   correct — check with the owner (or just try the `/api/health` endpoint on
-  each) if unsure. Since the three deployments may live on different Render
-  accounts, don't assume they share a GitHub auto-deploy hook — confirm a
-  push actually redeployed the one currently in use before relying on it
-  having the latest commit.
+  each) if unsure. All three deployments (even across different Render
+  accounts) are connected to the same `markfinancebackend` GitHub repo with
+  auto-deploy on push to `main`, confirmed for `markfinancebackend2` — a
+  backend push should reach whichever one is currently in use without any
+  extra step.
 
 ## Repository URLs
 
