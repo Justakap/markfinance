@@ -75,7 +75,7 @@ this one. Do not assume changes here are reflected there or vice versa.
 ## Production
 
 - Frontend: https://markfinance.netlify.app
-- Backend: https://markfinancebackend2.onrender.com (Render free tier —
+- Backend: https://markfinancebackend1.onrender.com (Render free tier —
   expect a ~20-30s cold start after idle on the first request; this is a
   platform characteristic, not a frontend bug). There are now THREE Render
   deployments of the backend across at least two different Render accounts
@@ -85,8 +85,10 @@ this one. Do not assume changes here are reflected there or vice versa.
   that root cause rather than treating a 4th account as the long-term
   answer). The owner switches between them manually as each one suspends
   from inactivity or exhausts its bandwidth quota — whichever one is
-  currently healthy is authoritative. As of 2026-11-23 that's
-  `markfinancebackend2`. Don't assume any of the three URLs is permanently
+  currently healthy is authoritative. As of 2026-12-16 that's
+  `markfinancebackend1` (`markfinancebackend2` was found suspended by its
+  owner on 2026-12-16; `markfinancebackend` was also healthy). Don't assume
+  any of the three URLs is permanently
   correct — check with the owner (or just try the `/api/health` endpoint on
   each) if unsure. All three deployments (even across different Render
   accounts) are connected to the same `markfinancebackend` GitHub repo with
