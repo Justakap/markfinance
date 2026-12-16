@@ -466,6 +466,62 @@ describe("GridSimulatorDetail", () => {
     unmount();
   });
 
+  test("the armed-level suffix uses the live push's counts when present (the push carries no arrays)", async () => {
+    professionalApi.getGridSession.mockResolvedValue(sessionDetail({
+      state: { lastPrice: 336, lastEventTimestamp: "2026-01-01T09:15:00.000Z", sequence: 1, nextBuyLevel: 334, nextSellLevel: 340, pendingBuyCount: 3176, pendingSellCount: 1 },
+    }));
+    const { unmount } = render(<GridSimulatorDetail sessionId="s1" onBack={jest.fn()} />);
+    await waitFor(() => screen.getByText(/GICRE/));
+    expect(screen.getByText(/\(\+3175 more armed\)/)).toBeInTheDocument();
+    unmount();
+  });
+
+  test("the 30s reconcile poll is skipped while the tab is hidden, and the page catches up once it becomes visible again", async () => {
+    jest.useFakeTimers();
+    professionalApi.getGridSession.mockResolvedValue(sessionDetail());
+    const setHidden = (hidden) => Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+
+    const { unmount } = render(<GridSimulatorDetail sessionId="s1" onBack={jest.fn()} />);
+    await waitFor(() => screen.getByText(/GICRE/));
+    const baseline = professionalApi.getGridSession.mock.calls.length;
+
+    setHidden(true);
+    await act(async () => {
+      jest.advanceTimersByTime(95_000); // three poll intervals while hidden
+    });
+    expect(professionalApi.getGridSession.mock.calls.length).toBe(baseline);
+
+    setHidden(false);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(professionalApi.getGridSession.mock.calls.length).toBe(baseline + 1);
+
+    await act(async () => {
+      jest.advanceTimersByTime(30_000); // visible again: the regular poll resumes
+    });
+    expect(professionalApi.getGridSession.mock.calls.length).toBe(baseline + 2);
+
+    unmount();
+    jest.useRealTimers();
+    setHidden(false);
+  });
+
+  test("discloses levels dropped by the ladder cap, and shows nothing when none were dropped", async () => {
+    professionalApi.getGridSession.mockResolvedValue(sessionDetail({
+      state: { lastPrice: 336, lastEventTimestamp: "2026-01-01T09:15:00.000Z", sequence: 1, nextBuyLevel: 334, nextSellLevel: 340, droppedBuyLevels: 2176, droppedSellLevels: 0 },
+    }));
+    const first = render(<GridSimulatorDetail sessionId="s1" onBack={jest.fn()} />);
+    expect(await screen.findByText(/2176 far-away buy and 0 sell level/)).toBeInTheDocument();
+    first.unmount();
+
+    professionalApi.getGridSession.mockResolvedValue(sessionDetail());
+    const second = render(<GridSimulatorDetail sessionId="s1" onBack={jest.fn()} />);
+    await screen.findByText(/GICRE/);
+    expect(screen.queryByText(/Ladder cap/)).not.toBeInTheDocument();
+    second.unmount();
+  });
+
   test("shows the configured price limits when set (ADR-040)", async () => {
     professionalApi.getGridSession.mockResolvedValue(sessionDetail({
       config: { referencePrice: 340, referenceCapturedAt: "2026-01-01T09:00:00.000Z", gridInterval: 3, quantityPerLevel: 100, lowerLimit: 300, upperLimit: 400 },
@@ -486,25 +542,28 @@ describe("GridSimulatorDetail", () => {
     unmount();
   });
 
-  test("clicking Orderbook opens a modal that fetches and shows the FULL trade history, looping pages beyond the main page's limit", async () => {
+  test("clicking Orderbook loads only the first page; \"Load all\" fetches the rest on request (a long ledger is tens of MB)", async () => {
     professionalApi.getGridSession.mockResolvedValue(sessionDetail());
     professionalApi.listGridTrades.mockResolvedValueOnce({ items: [{ type: "BUY", fillPrice: 336, qtyFilled: 100, qtySkipped: 0, sequence: 1, eventTimestamp: "2026-01-01T09:15:00.000Z" }], total: 1 });
 
     const { unmount } = render(<GridSimulatorDetail sessionId="s1" onBack={jest.fn()} />);
     await waitFor(() => screen.getByText(/GICRE/));
 
-    // The orderbook fetch should loop pages until it has everything, even
-    // though the main page only ever asked for DISPLAY_TRADE_LIMIT (20).
     const page1 = Array.from({ length: 200 }, (_, i) => ({ type: "BUY", fillPrice: 100 + i, qtyFilled: 10, qtySkipped: 0, sequence: i + 1, eventTimestamp: "2026-01-01T09:15:00.000Z" }));
     const page2 = [{ type: "SELL", fillPrice: 150, qtyFilled: 10, qtySkipped: 0, sequence: 201, eventTimestamp: "2026-01-01T09:20:00.000Z" }];
+    professionalApi.listGridTrades.mockClear();
     professionalApi.listGridTrades
       .mockResolvedValueOnce({ items: page1, total: 201 })
       .mockResolvedValueOnce({ items: page2, total: 201 });
 
     fireEvent.click(screen.getByText("Orderbook"));
-    await waitFor(() => expect(screen.getByText("201 trades")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("200 trades")).toBeInTheDocument());
+    expect(professionalApi.listGridTrades).toHaveBeenCalledTimes(1); // nothing beyond page 1 yet
 
+    fireEvent.click(screen.getByText(/Load all 201/));
+    await waitFor(() => expect(screen.getByText("201 trades")).toBeInTheDocument());
     expect(professionalApi.listGridTrades).toHaveBeenLastCalledWith("s1", expect.objectContaining({ page: 2, limit: 200 }));
+    expect(screen.queryByText(/Load all/)).not.toBeInTheDocument();
     unmount();
   });
 

@@ -125,6 +125,9 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
   const [previewPrice, setPreviewPrice] = useState(null);
   const [showOrderbook, setShowOrderbook] = useState(false);
   const [orderbookTrades, setOrderbookTrades] = useState([]);
+  const [orderbookTotal, setOrderbookTotal] = useState(0);
+  const orderbookPageRef = useRef(0);
+  const orderbookTradesRef = useRef([]);
   const [orderbookLoading, setOrderbookLoading] = useState(false);
   const [orderbookError, setOrderbookError] = useState("");
   const [orderbookSkippedOnly, setOrderbookSkippedOnly] = useState(false);
@@ -160,8 +163,21 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
   useEffect(() => {
     setLoading(true);
     load();
-    const timer = setInterval(load, RECONCILE_POLL_MS);
-    return () => clearInterval(timer);
+    // The poll is only a backstop for a missed socket push, so there is no
+    // point fetching while nobody can see the page: a tab left open in the
+    // background used to hit the server every 30s all day. Catch up once as
+    // soon as the tab is visible again.
+    const timer = setInterval(() => {
+      if (!document.hidden) load();
+    }, RECONCILE_POLL_MS);
+    const onVisibilityChange = () => {
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, skippedOnly]);
 
@@ -315,24 +331,30 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
   }
 
   // Orderbook modal: the main page only ever shows the most recent
-  // DISPLAY_TRADE_LIMIT trades, but every attempt (filled, partial, or
-  // fully skipped) is already persisted in full — this loops the backend's
-  // paginated listTrades() at its max page size until the whole ledger is
-  // assembled, so "view all trades" is never capped at what the main page
-  // happens to be showing.
-  async function fetchAllTrades(skippedOnlyFilter) {
+  // DISPLAY_TRADE_LIMIT trades, but every attempt (filled, partial, or fully
+  // skipped) is persisted in full. Opening the modal loads just the first
+  // page; the rest is fetched only when the user asks ("Load all"), because a
+  // long-running session's ledger is tens of MB (~0.5 KB per row) and
+  // downloading that on every open used up a large share of the backend's
+  // bandwidth allowance. `restOnly` continues after the pages already held.
+  async function fetchTrades(skippedOnlyFilter, { all = false } = {}) {
     setOrderbookLoading(true);
     setOrderbookError("");
     try {
-      let page = 1;
-      let all = [];
+      let page = all ? orderbookPageRef.current + 1 : 1;
+      let rows = all ? orderbookTradesRef.current : [];
       for (;;) {
         const res = await listGridTrades(sessionId, { page, limit: ORDERBOOK_PAGE_SIZE, skippedOnly: skippedOnlyFilter });
-        all = all.concat(res.items || []);
-        if (all.length >= (res.total || 0) || !res.items?.length) break;
+        rows = rows.concat(res.items || []);
+        orderbookPageRef.current = page;
+        orderbookTradesRef.current = rows;
+        if (mountedRef.current) {
+          setOrderbookTrades(rows);
+          setOrderbookTotal(res.total || 0);
+        }
+        if (!all || rows.length >= (res.total || 0) || !res.items?.length) break;
         page += 1;
       }
-      if (mountedRef.current) setOrderbookTrades(all);
     } catch (err) {
       if (mountedRef.current) setOrderbookError(err?.data?.message || "Failed to load the full order book");
     } finally {
@@ -343,7 +365,7 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
   function openOrderbook() {
     setShowOrderbook(true);
     setOrderbookSkippedOnly(skippedOnly);
-    fetchAllTrades(skippedOnly);
+    fetchTrades(skippedOnly);
   }
 
   // Live-editable config (ADR-034) — only reachable while PAUSED, both here
@@ -409,6 +431,10 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
   if (!session) return <p className="text-sm text-gray-400">Session not found.</p>;
 
   const { config, state, portfolio, charges, lastFeedStatus, lastFeedCheckAt, lastFeedPrice } = session;
+  // The live push carries counts only (the full ladder is thousands of levels
+  // on a long-running session); the REST detail adds the nearest-20 arrays.
+  const armedBuyCount = state?.pendingBuyCount ?? state?.pendingBuyLevels?.length ?? 0;
+  const armedSellCount = state?.pendingSellCount ?? state?.pendingSellLevels?.length ?? 0;
 
   return (
     <div className="space-y-4">
@@ -430,10 +456,15 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
           </p>
           <p className="text-xs text-gray-500">
             Next buy <span className="font-medium text-green-700">{Number.isFinite(state?.nextBuyLevel) ? formatINR(state.nextBuyLevel) : "--"}</span>
-            {state?.pendingBuyLevels?.length > 1 && <span className="text-gray-400"> (+{state.pendingBuyLevels.length - 1} more armed)</span>} · Next sell{" "}
+            {armedBuyCount > 1 && <span className="text-gray-400"> (+{armedBuyCount - 1} more armed)</span>} · Next sell{" "}
             <span className="font-medium text-red-700">{Number.isFinite(state?.nextSellLevel) ? formatINR(state.nextSellLevel) : "--"}</span>
-            {state?.pendingSellLevels?.length > 1 && <span className="text-gray-400"> (+{state.pendingSellLevels.length - 1} more armed)</span>}
+            {armedSellCount > 1 && <span className="text-gray-400"> (+{armedSellCount - 1} more armed)</span>}
           </p>
+          {(state?.droppedBuyLevels > 0 || state?.droppedSellLevels > 0) && (
+            <p className="text-xs text-amber-700">
+              Ladder cap: {state.droppedBuyLevels || 0} far-away buy and {state.droppedSellLevels || 0} sell level(s) were dropped to keep the session small — if price travels all the way back through them, those fills will not happen.
+            </p>
+          )}
           {(config.lowerLimit != null || config.upperLimit != null) && (
             <p className="text-xs text-gray-500">
               Price limits: <span className="font-medium text-gray-700">{formatINR(config.lowerLimit)} – {formatINR(config.upperLimit)}</span> — buys pause at/below the lower limit, sells pause at/above the upper limit
@@ -641,12 +672,14 @@ export default function GridSimulatorDetail({ sessionId, onBack }) {
       {showOrderbook && (
         <OrderbookModal
           trades={orderbookTrades}
+          total={orderbookTotal}
+          onLoadAll={() => fetchTrades(orderbookSkippedOnly, { all: true })}
           loading={orderbookLoading}
           error={orderbookError}
           skippedOnly={orderbookSkippedOnly}
           onToggleSkippedOnly={(checked) => {
             setOrderbookSkippedOnly(checked);
-            fetchAllTrades(checked);
+            fetchTrades(checked);
           }}
           onClose={() => setShowOrderbook(false)}
           symbol={session.symbol}
@@ -713,7 +746,7 @@ const ORDERBOOK_EXPORT_COLUMNS = [
 // (filled, partial, or fully skipped), not just the last DISPLAY_TRADE_LIMIT
 // shown on the main page. Fetched on open via fetchAllTrades(), which loops
 // the backend's paginated listTrades() until the whole ledger is assembled.
-function OrderbookModal({ trades, loading, error, skippedOnly, onToggleSkippedOnly, onClose, symbol }) {
+function OrderbookModal({ trades, total, onLoadAll, loading, error, skippedOnly, onToggleSkippedOnly, onClose, symbol }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
       <div
@@ -733,6 +766,11 @@ function OrderbookModal({ trades, loading, error, skippedOnly, onToggleSkippedOn
           </label>
           <div className="flex items-center gap-2">
             <span className="text-xs text-gray-400">{trades.length} trade{trades.length === 1 ? "" : "s"}</span>
+            {!loading && total > trades.length && (
+              <button type="button" onClick={onLoadAll} className="rounded-md border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-50">
+                {`Load all ${total} (~${Math.max(1, Math.round((total * 0.5) / 1024))} MB)`}
+              </button>
+            )}
             <Suspense fallback={<span className="text-xs text-gray-400">Export…</span>}>
               <TableExportMenu
                 compact
