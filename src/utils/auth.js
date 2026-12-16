@@ -17,6 +17,7 @@ export function clearSession() {
     localStorage.removeItem("user");
     localStorage.removeItem("token");
     localStorage.removeItem("selectedWatchlist");
+    localStorage.removeItem("apiBackend"); // re-chosen at the next login
     Object.values(SELECTED_WATCHLIST_KEYS).forEach((key) =>
       localStorage.removeItem(key),
     );

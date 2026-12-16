@@ -1,21 +1,45 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { signInWithPopup } from "firebase/auth";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Cloud, Lock, Shield } from "lucide-react";
 import { auth, googleProvider } from "../firebase";
 import { API_URL } from "../config/api";
+import { selectBackendForLogin } from "../config/backendSelector";
 import { setupAxiosAuth } from "../utils/api";
 import { isLoggedIn } from "../utils/auth";
-import { showError } from "../utils/toast";
+import { showError, showInfo } from "../utils/toast";
 
 const LoginPage = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [backendReady, setBackendReady] = useState(false);
 
   useEffect(() => {
     if (isLoggedIn()) {
       navigate("/dashboard", { replace: true });
     }
   }, [navigate]);
+
+  useEffect(() => {
+    if (searchParams.get("reason") === "backend-down") {
+      showInfo("The server you were using is unavailable. Sign in again to connect to another one.");
+    }
+  }, [searchParams]);
+
+  // Pick the backend this login (and session) will use. Done on page load,
+  // not on click, because signInWithPopup must run straight from the click or
+  // the browser blocks the popup.
+  useEffect(() => {
+    let cancelled = false;
+    selectBackendForLogin()
+      .catch((error) => console.error("Backend selection failed:", error))
+      .finally(() => {
+        if (!cancelled) setBackendReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleGoogleLogin = async () => {
     try {
@@ -137,7 +161,8 @@ const LoginPage = () => {
           <button
             type="button"
             onClick={handleGoogleLogin}
-            className="w-full mt-8 flex items-center justify-center gap-3 border border-gray-300 rounded-xl py-3.5 px-4 text-gray-800 font-medium hover:bg-gray-50 transition shadow-sm"
+            disabled={!backendReady}
+            className="w-full mt-8 disabled:opacity-60 disabled:cursor-wait flex items-center justify-center gap-3 border border-gray-300 rounded-xl py-3.5 px-4 text-gray-800 font-medium hover:bg-gray-50 transition shadow-sm"
           >
             <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
               <path
@@ -157,7 +182,7 @@ const LoginPage = () => {
                 d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
               />
             </svg>
-            Continue with Google
+            {backendReady ? "Continue with Google" : "Connecting to server…"}
           </button>
 
           <div className="flex items-center justify-center gap-8 mt-10 text-xs text-gray-500">

@@ -406,6 +406,44 @@ to maintain a running charges total on the session document incrementally
 re-scanning the whole trade history per request — don't just keep adding
 Render accounts as the ledgers grow.
 
+### 2026-12-16 — Login-time backend selection; grid bandwidth fixes
+
+**Backend selection happens at login, not mid-session.** `netlify.toml`'s
+`REACT_APP_API_URLS` is an ordered priority list. The login page
+(`src/config/backendSelector.js`) probes `/api/health` sequentially in that
+order, applies the first healthy one to the live `API_URL` binding
+(`src/config/api.js`) and stores it in `localStorage["apiBackend"]`; the whole
+session then uses it (a token is only ever used against the backend that issued
+it, so the backends do NOT need the same `JWT_SECRET` — they do need the same
+`MONGO_URI` and CORS allowance for the Netlify origin). Probing is sequential on
+purpose: a request to a sleeping Render service wakes it and starts its own
+Upstox/grid processing. If the session's backend later dies (network error, or a
+non-JSON 502/503/504 platform page — a suspended service's page has no CORS
+headers so it surfaces as a network error), `apiFetch`/the axios interceptor
+check whether the backend is down AND another is healthy
+(`shouldSwitchBackend`); if so the session is cleared and the user lands on
+`/login?reason=backend-down` to pick again. Offline / whole-fleet-down keeps the
+session. `clearSession()` forgets the stored backend. Known limit: two users on
+different backends at once means two awake backends processing the same grid
+sessions (tick timestamps are each backend's own receipt time) — a leader lease
+would remove that; not built. A mid-session outage still shows errors until the
+user signs in again — nothing switches silently.
+
+**Grid bandwidth fixes.** (An earlier mid-session failover layer and a
+main/grid backend split were built and removed; this login-time design replaced
+them.) Measured cause
+(live DB): NIFTY's session document was 60 KB (3,176 armed buy levels) and was
+rewritten on every tick, with the full ladder also pushed over Socket.IO per
+tick (34 KB vs 0.3 KB needed). Backend fixes are in the backend `CLAUDE.md`.
+Frontend side: the session page's 30s reconcile poll is skipped while the tab
+is hidden (one catch-up fetch on becoming visible); "(+N more armed)" reads the
+push's `pendingBuyCount`/`pendingSellCount`; an amber "Ladder cap" note shows
+when the backend dropped far-away levels; the Orderbook modal loads the first
+200 rows on open and "Load all N (~X MB)" fetches the rest on request.
+**Correction:** an earlier note claimed the unbounded charges query drove
+Render bandwidth — reads from the database are inbound, so it was a latency
+problem, now fixed.
+
 ### 2026-10-05 (later) — Fixed null-coerced-to-zero display bugs
 
 `Number(null) === 0` but `Number(undefined) === NaN` — several places did

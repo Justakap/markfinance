@@ -4,6 +4,10 @@
 
 [build.environment]
   REACT_APP_API_URL = "https://markfinancebackend1.onrender.com"
+  # Ordered priority list: the login page uses the first healthy one for that
+  # session (see src/config/backendSelector.js). All must share MONGO_URI and
+  # allow this site in CORS; they do NOT need the same JWT_SECRET.
+  REACT_APP_API_URLS = "https://markfinancebackend1.onrender.com,https://markfinancebackend.onrender.com,https://markfinancebackend2.onrender.com"
   REACT_APP_FIREBASE_API_KEY = "AIzaSyAd3JIr0OmH6Zzm-A4Uccgt_wcGZFSO6b8"
   REACT_APP_FIREBASE_AUTH_DOMAIN = "markfinance-e9607.firebaseapp.com"
   REACT_APP_FIREBASE_PROJECT_ID = "markfinance-e9607"

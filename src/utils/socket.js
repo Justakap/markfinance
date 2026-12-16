@@ -1,5 +1,5 @@
 import { io } from "socket.io-client";
-import { API_URL } from "../config/api";
+import { API_URL, onApiUrlChange } from "../config/api";
 
 let socket = null;
 let updateTimer = null;
@@ -55,6 +55,11 @@ export function forceReconnectMarketSocket() {
   marketSocket.disconnect();
   marketSocket.connect();
 }
+
+// A different backend means a different Socket.IO server: drop the old
+// connection so the next getMarketSocket() connects to the new one. (This only
+// happens at login, when no page is subscribed to the old socket.)
+onApiUrlChange(() => disconnectMarketSocket());
 
 export function disconnectMarketSocket() {
   if (socket) {
